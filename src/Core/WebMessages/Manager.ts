@@ -59,19 +59,20 @@ export class WebMessageManager {
             return;
         }
 
-        const schedule = () =>
-            campaigns.forEach((campaign) =>
+        const schedule = (activeCampaigns: Campaign[]) =>
+            activeCampaigns.forEach((campaign) =>
                 WebMessageScheduler.scheduleInWebMessage(campaign, eventName, eventParams, externalUserID)
             );
 
         if (document.readyState === 'loading') {
             const task = () => {
-                schedule();
+                const now = Date.now();
+                schedule(campaigns.filter((campaign) => this._isCampaignActive(campaign, now)));
                 window.removeEventListener('DOMContentLoaded', task);
             };
             window.addEventListener('DOMContentLoaded', task);
         } else {
-            schedule();
+            schedule(campaigns);
         }
     }
 

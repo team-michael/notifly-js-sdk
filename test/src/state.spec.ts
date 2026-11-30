@@ -167,6 +167,28 @@ describe('local event count evaluation order', () => {
         expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
     });
 
+    test('skips a campaign that expires while DOM scheduling is deferred', () => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const eventTime = Date.now();
+        const end = Math.floor(eventTime / 1000) + 1;
+        const expiringCampaign = { ...makeEventCountCampaign(1), end };
+        const activeCampaign = { ...makeEventCountCampaign(1), id: 'active-campaign', delay: 5 };
+        UserStateManager.inWebMessageCampaigns = [expiringCampaign, activeCampaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        expect(scheduleSpy).not.toHaveBeenCalled();
+
+        jest.setSystemTime(end * 1000);
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+        jest.setSystemTime(eventTime);
+
+        expect(scheduleSpy.mock.calls.map(([campaign]) => campaign.id)).toEqual([activeCampaign.id]);
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
     test('should preserve each event count while DOM scheduling is deferred', () => {
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
