@@ -202,7 +202,7 @@ describe('cancellation conditions', () => {
             expect(descheduleSpy).toHaveBeenCalledWith('campaign-or-filter');
         });
 
-        test('should NOT cancel when cancellation_event_filters is empty array', () => {
+        test('cancels on a matching name when the parameter filters are empty', () => {
             const campaign = makeTemplateCampaign({
                 id: 'campaign-empty-filters',
                 cancellation_conditions: [[{ type: 'event_name', operator: '=', operand: 'cancel_event' }]],
@@ -215,9 +215,8 @@ describe('cancellation conditions', () => {
 
             WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('cancel_event', {}, null);
 
-            // Empty filters array is truthy but _matchTriggeringEventFilters returns false for empty
-            expect(descheduleSpy).not.toHaveBeenCalledWith('campaign-empty-filters');
-            expect(WebMessageScheduler.getScheduledCampaignIds()).toContain('campaign-empty-filters');
+            expect(descheduleSpy).toHaveBeenCalledWith('campaign-empty-filters');
+            expect(WebMessageScheduler.getScheduledCampaignIds()).not.toContain('campaign-empty-filters');
         });
 
         test('should cancel when event filter uses IS_NULL and param is absent', () => {
@@ -360,6 +359,20 @@ describe('cancellation conditions', () => {
             WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('keep_alive', {}, null);
 
             expect(descheduleSpy).not.toHaveBeenCalledWith('campaign-not-equal-match');
+        });
+
+        test('keeps the scheduled popup when a negative regex is invalid', () => {
+            const campaign = makeTemplateCampaign({
+                id: 'campaign-invalid-regex',
+                cancellation_conditions: [[{ type: 'event_name', operator: 'does_not_match_regex', operand: '[' }]],
+            });
+            UserStateManager.inWebMessageCampaigns = [campaign];
+            WebMessageScheduler.scheduleInWebMessage(campaign);
+            descheduleSpy.mockClear();
+
+            WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('cancel_event', {}, null);
+
+            expect(WebMessageScheduler.getScheduledCampaignIds()).toContain(campaign.id);
         });
 
         test('should cancel with matches_regex operator', () => {

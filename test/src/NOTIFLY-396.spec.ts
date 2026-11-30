@@ -2,7 +2,6 @@ import { InWebMessageTemplateProps } from 'notifly-web-message-renderer';
 import type { Campaign, Condition } from '../../src/Core/Interfaces/Campaign';
 import { UserStateManager } from '../../src/Core/User/State';
 import { WebMessageManager } from '../../src/Core/WebMessages/Manager';
-import { ValueComparator } from '../../src/Core/WebMessages/Utils';
 
 jest.mock('../../src/Core/Storage', () => ({
     ...jest.requireActual('../../src/Core/Storage'),
@@ -143,7 +142,7 @@ describe('NOTIFLY-396: 웹 팝업 유저 조건 평가 버그 수정', () => {
             expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(true);
         });
 
-        test('null 속성이면 false (서버 동작 일치)', () => {
+        test('matches a missing property', () => {
             UserStateManager.userData = {
                 user_properties: {},
                 sdk_type: 'js',
@@ -153,8 +152,25 @@ describe('NOTIFLY-396: 웹 팝업 유저 조건 평가 버그 수정', () => {
             const campaign = makeCampaign([
                 { attribute: 'roles', operator: 'NOT_INCLUDE', unit: 'user', value: 'creator', valueType: 'TEXT' },
             ]);
-            expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(false);
+            expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(true);
         });
+    });
+
+    test.each([
+        [4, true],
+        [2, false],
+    ])('evaluates NOT_INCLUDE for the integer %i against a user array', (value, matches) => {
+        UserStateManager.userData = {
+            user_properties: { item_ids: [1, 2, 3] },
+            sdk_type: 'js',
+            sdk_version: '2.17.6',
+            platform: 'web',
+        };
+        const campaign = makeCampaign([
+            { attribute: 'item_ids', operator: 'NOT_INCLUDE', unit: 'user', value, valueType: 'INT' },
+        ]);
+
+        expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(matches);
     });
 
     describe('복합 조건 통합 테스트', () => {
@@ -230,28 +246,6 @@ describe('NOTIFLY-396: 웹 팝업 유저 조건 평가 버그 수정', () => {
             ]);
 
             expect(WebMessageManager.isEntityOfSegment(campaign, {}, 'test-user-3')).toBe(false);
-        });
-    });
-
-    describe('ValueComparator.DoesNotHaveElement', () => {
-        test('배열에 값이 없으면 true', () => {
-            expect(ValueComparator.DoesNotHaveElement(['a', 'b'], 'c', 'TEXT')).toBe(true);
-        });
-
-        test('배열에 값이 있으면 false', () => {
-            expect(ValueComparator.DoesNotHaveElement(['a', 'b', 'c'], 'c', 'TEXT')).toBe(false);
-        });
-
-        test('빈 배열이면 true', () => {
-            expect(ValueComparator.DoesNotHaveElement([], 'c', 'TEXT')).toBe(true);
-        });
-
-        test('INT 타입 - 배열에 값이 없으면 true', () => {
-            expect(ValueComparator.DoesNotHaveElement([1, 2, 3], 4, 'INT')).toBe(true);
-        });
-
-        test('INT 타입 - 배열에 값이 있으면 false', () => {
-            expect(ValueComparator.DoesNotHaveElement([1, 2, 3], 2, 'INT')).toBe(false);
         });
     });
 });

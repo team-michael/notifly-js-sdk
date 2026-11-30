@@ -24,6 +24,7 @@ const campaign = (mode: string | undefined = 'ssr', delay = 0): Campaign => ({
     updated_at: '2026-09-18T00:00:00Z',
     starts: [1],
     segment_type: 'condition',
+    segment_info: { groups: [], group_operator: null },
     delay,
     triggering_conditions: [[{ type: 'event_name', operator: '=', operand: 'purchase' }]],
     message: {
