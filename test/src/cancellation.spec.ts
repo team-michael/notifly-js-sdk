@@ -67,6 +67,25 @@ describe('cancellation conditions', () => {
             expect(WebMessageScheduler.getScheduledCampaignIds()).not.toContain('campaign-with-cancel');
         });
 
+        test('cancels a scheduled campaign when class parameters match the filter', () => {
+            class CancelParams {
+                readonly reason = 'skip';
+            }
+
+            const campaign = makeTemplateCampaign({
+                id: 'campaign-with-class-cancel',
+                cancellation_conditions: [[{ type: 'event_name', operator: '=', operand: 'cancel_event' }]],
+                cancellation_event_filters: [[{ key: 'reason', operator: '=', value: 'skip', value_type: 'TEXT' }]],
+            });
+            UserStateManager.inWebMessageCampaigns = [campaign];
+            WebMessageScheduler.scheduleInWebMessage(campaign);
+            expect(WebMessageScheduler.getScheduledCampaignIds()).toContain(campaign.id);
+
+            WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('cancel_event', new CancelParams(), null);
+
+            expect(WebMessageScheduler.getScheduledCampaignIds()).not.toContain(campaign.id);
+        });
+
         test('should NOT cancel when event does not match cancellation conditions', () => {
             const campaign = makeTemplateCampaign({
                 id: 'campaign-no-match',

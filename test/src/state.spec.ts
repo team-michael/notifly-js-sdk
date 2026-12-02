@@ -149,6 +149,26 @@ describe('local event count evaluation order', () => {
         ]);
     });
 
+    test.each([false, true])('matches class parameters with trigger filters enabled = %s', (withFilter) => {
+        class EventParams {
+            constructor(readonly tier: string) {}
+        }
+
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign: Campaign = {
+            ...makeEventCountCampaign(1),
+            triggering_event_filters: withFilter
+                ? [[{ key: 'tier', operator: '=', value: 'gold', value_type: 'TEXT' }]]
+                : undefined,
+        };
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.updateEventCountsAndMaybeTriggerWebMessages('test_event', new EventParams('gold'), null);
+
+        expect(scheduleSpy.mock.calls.map(([scheduled]) => scheduled.id)).toEqual([campaign.id]);
+    });
+
     test('should count one local event before deferred evaluation while the document is loading', () => {
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
@@ -167,13 +187,18 @@ describe('local event count evaluation order', () => {
         expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
     });
 
-    test('skips a campaign that expires while DOM scheduling is deferred', () => {
+    test.each([5, 0])('skips an expired campaign and keeps the active one with delay %s', (delay) => {
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
         const eventTime = Date.now();
         const end = Math.floor(eventTime / 1000) + 1;
         const expiringCampaign = { ...makeEventCountCampaign(1), end };
-        const activeCampaign = { ...makeEventCountCampaign(1), id: 'active-campaign', delay: 5 };
+        const activeCampaign = {
+            ...makeEventCountCampaign(1),
+            id: 'active-campaign',
+            updated_at: '2023-05-29T00:00:00.000Z',
+            delay,
+        };
         UserStateManager.inWebMessageCampaigns = [expiringCampaign, activeCampaign];
 
         WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
@@ -187,6 +212,51 @@ describe('local event count evaluation order', () => {
         expect(UserStateManager.eventIntermediateCounts).toEqual([
             expect.objectContaining({ name: 'test_event', count: 1 }),
         ]);
+    });
+
+    test.each(['removed', 'hidden'])('skips a campaign %s by user-state sync before DOM scheduling', (change) => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = { ...makeEventCountCampaign(1), re_eligible_condition: { unit: 'd', value: 1 } };
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        expect(scheduleSpy).not.toHaveBeenCalled();
+
+        if (change === 'removed') {
+            UserStateManager.inWebMessageCampaigns = [];
+        } else {
+            UserStateManager.inWebMessageCampaigns = [{ ...campaign }];
+            jest.replaceProperty(UserStateManager, 'userData', {
+                ...UserStateManager.userData,
+                campaign_hidden_until: { [campaign.id]: Math.floor(Date.now() / 1000) + 60 },
+            });
+        }
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        expect(scheduleSpy).not.toHaveBeenCalled();
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
+    test.each([false, true])('keeps only the matched campaign revision after a sync, revised = %s', (revised) => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = makeEventCountCampaign(1);
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        const refreshed = { ...campaign, updated_at: revised ? '2023-05-31T00:00:00.000Z' : campaign.updated_at };
+        UserStateManager.inWebMessageCampaigns = [refreshed];
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        if (revised) {
+            expect(scheduleSpy).not.toHaveBeenCalled();
+        } else {
+            expect(scheduleSpy).toHaveBeenCalledTimes(1);
+            expect(scheduleSpy.mock.calls[0][0]).toBe(refreshed);
+        }
     });
 
     test('should preserve each event count while DOM scheduling is deferred', () => {
@@ -207,7 +277,11 @@ describe('local event count evaluation order', () => {
         expect(scheduleSpy.mock.calls[1][0]).toBe(countTwoCampaign);
     });
 
-    test('uses the event-time user properties when DOM scheduling is deferred', () => {
+    test.each([false, true])('uses the event-time user properties with class parameters = %s', (withClass) => {
+        class EventParams {
+            readonly tier = 'gold';
+        }
+
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
         const campaign: Campaign = {
@@ -238,7 +312,8 @@ describe('local event count evaluation order', () => {
             user_properties: { tier: 'gold' },
         });
 
-        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', { tier: 'gold' }, null);
+        const eventParams = withClass ? new EventParams() : { tier: 'gold' };
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', eventParams, null);
         UserStateManager.updateUserProperties({ tier: 'silver' });
         expect(scheduleSpy).not.toHaveBeenCalled();
 

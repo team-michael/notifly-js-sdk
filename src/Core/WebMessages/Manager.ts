@@ -35,11 +35,11 @@ export class WebMessageManager {
     ) {
         const evaluationAt = Date.now();
         UserStateManager.updateEventCounts(eventName, eventParams, segmentationEventParamKeys, evaluationAt);
-        this._checkCancellationConditions({ name: eventName, parameters: eventParams });
-        const campaigns = this._getCampaignsToSchedule(
+        const event = this._createPopupEvent(eventName, eventParams);
+        this._checkCancellationConditions(event);
+        const campaigns = this._getMatchingCampaigns(
             UserStateManager.inWebMessageCampaigns,
-            eventName,
-            eventParams,
+            event,
             externalUserID,
             evaluationAt
         );
@@ -48,6 +48,20 @@ export class WebMessageManager {
 
     // Server events use the same event-count snapshot as locally logged events.
     static maybeTriggerWebMessagesAndUpdateEventCounts = this.updateEventCountsAndMaybeTriggerWebMessages;
+
+    private static _createPopupEvent(name: string, parameters: Record<string, any>): PopupEvent {
+        const prototype = parameters && typeof parameters === 'object' ? Object.getPrototypeOf(parameters) : null;
+        if (
+            prototype === null ||
+            prototype === Object.prototype ||
+            Object.prototype.toString.call(parameters) !== '[object Object]'
+        ) {
+            return { name, parameters };
+        }
+
+        // Copy own properties without invoking accessors. KMP handles unreadable values when evaluating conditions.
+        return { name, parameters: Object.create(null, Object.getOwnPropertyDescriptors(parameters)) };
+    }
 
     private static _triggerWebMessages(
         campaigns: Campaign[],
@@ -59,16 +73,25 @@ export class WebMessageManager {
             return;
         }
 
-        const schedule = (activeCampaigns: Campaign[]) =>
-            activeCampaigns.forEach((campaign) =>
+        const schedule = (eligibleCampaigns: Campaign[]) =>
+            this._compactCampaigns(eligibleCampaigns).forEach((campaign) =>
                 WebMessageScheduler.scheduleInWebMessage(campaign, eventName, eventParams, externalUserID)
             );
 
         if (document.readyState === 'loading') {
+            const matchedRevisions = new Map(campaigns.map((campaign) => [campaign.id, campaign.updated_at]));
             const task = () => {
-                const now = Date.now();
-                schedule(campaigns.filter((campaign) => this._isCampaignActive(campaign, now)));
                 window.removeEventListener('DOMContentLoaded', task);
+                const now = Date.now();
+                // Reuse the event-time segment result only for the campaign revision that matched it.
+                const eligibleCampaigns = UserStateManager.inWebMessageCampaigns.filter(
+                    (campaign) =>
+                        matchedRevisions.has(campaign.id) &&
+                        matchedRevisions.get(campaign.id) === campaign.updated_at &&
+                        this._isCampaignActive(campaign, now) &&
+                        this._passesSegmentGates(campaign, externalUserID, now)
+                );
+                schedule(eligibleCampaigns);
             };
             window.addEventListener('DOMContentLoaded', task);
         } else {
@@ -76,21 +99,19 @@ export class WebMessageManager {
         }
     }
 
-    private static _getCampaignsToSchedule(
+    private static _getMatchingCampaigns(
         campaigns: Campaign[],
-        eventName: string,
-        eventParams: Record<string, any>,
+        event: PopupEvent,
         externalUserID: string | null,
-        evaluationAt = Date.now()
+        evaluationAt: number
     ) {
         const candidates = campaigns.filter(
             (campaign) =>
                 this._isCampaignActive(campaign, evaluationAt) &&
-                this._isEventApplicableForCampaign(campaign, eventName, eventParams) &&
+                this._isEventApplicableForCampaign(campaign, event) &&
                 this._passesSegmentGates(campaign, externalUserID, evaluationAt)
         );
-        const event = { name: eventName, parameters: eventParams };
-        return this._compactCampaigns(this._evaluateSegments(candidates, event, evaluationAt));
+        return this._evaluateSegments(candidates, event, evaluationAt);
     }
 
     /**
@@ -186,15 +207,8 @@ export class WebMessageManager {
         return prepared;
     }
 
-    private static _isEventApplicableForCampaign(
-        campaign: Campaign,
-        eventName: string,
-        eventParams: Record<string, any>
-    ) {
-        return KmpSegmentEvaluator.matchesEvent(this._getEventPredicates(campaign).trigger, {
-            name: eventName,
-            parameters: eventParams,
-        });
+    private static _isEventApplicableForCampaign(campaign: Campaign, event: PopupEvent) {
+        return KmpSegmentEvaluator.matchesEvent(this._getEventPredicates(campaign).trigger, event);
     }
 
     private static _passesSegmentGates(campaign: Campaign, externalUserID: string | null, evaluationAt: number) {
@@ -315,10 +329,26 @@ export class WebMessageManager {
             return false;
         }
 
-        const event = eventName ? { name: eventName, parameters: eventParams } : undefined;
+        const event = eventName ? this._createPopupEvent(eventName, eventParams) : undefined;
         return this._evaluateSegments([campaign], event, evaluationAt).length > 0;
     }
 
-    public static isEventApplicableForCampaign = this._isEventApplicableForCampaign;
-    public static getCampaignsToSchedule = this._getCampaignsToSchedule;
+    public static isEventApplicableForCampaign(
+        campaign: Campaign,
+        eventName: string,
+        eventParams: Record<string, any>
+    ) {
+        return this._isEventApplicableForCampaign(campaign, this._createPopupEvent(eventName, eventParams));
+    }
+
+    public static getCampaignsToSchedule(
+        campaigns: Campaign[],
+        eventName: string,
+        eventParams: Record<string, any>,
+        externalUserID: string | null,
+        evaluationAt = Date.now()
+    ) {
+        const event = this._createPopupEvent(eventName, eventParams);
+        return this._compactCampaigns(this._getMatchingCampaigns(campaigns, event, externalUserID, evaluationAt));
+    }
 }
