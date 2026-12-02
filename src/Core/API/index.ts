@@ -5,17 +5,7 @@ export class NotiflyAPI {
     private static readonly MAX_RETRY_COUNT = 3;
 
     static async call(url: string, method: 'GET' | 'POST', body?: any, redirect?: RequestRedirect) {
-        return await this._call(url, method, body, redirect);
-    }
-
-    private static async _call(
-        url: string,
-        method: 'GET' | 'POST',
-        body?: any,
-        redirect?: RequestRedirect,
-        retryCount = 0
-    ): Promise<any> {
-        const request: RequestInit = {
+        let request: RequestInit = {
             method,
             headers: {
                 'Content-Type': 'application/json',
@@ -30,15 +20,27 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        const response = await fetch(url, request);
-        if (response.ok) {
-            return await response.json();
-        } else {
-            if (retryCount < this.MAX_RETRY_COUNT) {
-                return await this._call(url, method, body, redirect, retryCount + 1);
-            } else {
+        let httpRetryCount = 0;
+        for (;;) {
+            let response: Response;
+            try {
+                response = await fetch(url, request);
+            } catch (error) {
+                if (method !== 'POST' || !request.keepalive || !(error instanceof TypeError)) {
+                    throw error;
+                }
+                // Browsers reject keepalive uploads when the shared payload budget is exhausted.
+                request = { ...request, keepalive: false };
+                continue;
+            }
+
+            if (response.ok) {
+                return await response.json();
+            }
+            if (httpRetryCount >= this.MAX_RETRY_COUNT) {
                 throw new Error(response.statusText);
             }
+            httpRetryCount++;
         }
     }
 }
