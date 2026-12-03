@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.24.0]
+
+### Changed
+
+-   Use the shared KMP evaluator for web popup segment conditions, event triggers, and cancellation predicates.
+
+### Fixed
+
+-   Match popup triggers and cancellation events when event parameters are passed as class instances.
+-   Respect campaign removal and hiding from SSE sync while the page is loading, and select the next eligible campaign when the preferred one expires.
+
 ## [2.23.0]
 
 ### Changed

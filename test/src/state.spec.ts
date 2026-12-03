@@ -20,7 +20,7 @@ jest.mock('../../src/Core/Storage', () => ({
 
 jest.useFakeTimers().setSystemTime(new Date('2023-05-31'));
 
-const makeEventCountCampaign = (expectedCount: number): Campaign => ({
+const makeEventCountCampaign = (expectedCount: number, countedEvent = 'test_event', days?: number): Campaign => ({
     id: `event-count-${expectedCount}`,
     status: 1,
     channel: 'in-web-message',
@@ -39,8 +39,9 @@ const makeEventCountCampaign = (expectedCount: number): Campaign => ({
                 conditions: [
                     {
                         unit: 'event',
-                        event: 'test_event',
-                        event_condition_type: 'count X',
+                        event: countedEvent,
+                        event_condition_type: days === undefined ? 'count X' : 'count X in Y days',
+                        secondary_value: days,
                         operator: '=',
                         value: expectedCount,
                     },
@@ -148,6 +149,26 @@ describe('local event count evaluation order', () => {
         ]);
     });
 
+    test.each([false, true])('matches class parameters with trigger filters enabled = %s', (withFilter) => {
+        class EventParams {
+            constructor(readonly tier: string) {}
+        }
+
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign: Campaign = {
+            ...makeEventCountCampaign(1),
+            triggering_event_filters: withFilter
+                ? [[{ key: 'tier', operator: '=', value: 'gold', value_type: 'TEXT' }]]
+                : undefined,
+        };
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.updateEventCountsAndMaybeTriggerWebMessages('test_event', new EventParams('gold'), null);
+
+        expect(scheduleSpy.mock.calls.map(([scheduled]) => scheduled.id)).toEqual([campaign.id]);
+    });
+
     test('should count one local event before deferred evaluation while the document is loading', () => {
         jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
@@ -164,6 +185,78 @@ describe('local event count evaluation order', () => {
 
         expect(scheduleSpy).toHaveBeenCalledTimes(1);
         expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
+    });
+
+    test.each([5, 0])('skips an expired campaign and keeps the active one with delay %s', (delay) => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const eventTime = Date.now();
+        const end = Math.floor(eventTime / 1000) + 1;
+        const expiringCampaign = { ...makeEventCountCampaign(1), end };
+        const activeCampaign = {
+            ...makeEventCountCampaign(1),
+            id: 'active-campaign',
+            updated_at: '2023-05-29T00:00:00.000Z',
+            delay,
+        };
+        UserStateManager.inWebMessageCampaigns = [expiringCampaign, activeCampaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        expect(scheduleSpy).not.toHaveBeenCalled();
+
+        jest.setSystemTime(end * 1000);
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+        jest.setSystemTime(eventTime);
+
+        expect(scheduleSpy.mock.calls.map(([campaign]) => campaign.id)).toEqual([activeCampaign.id]);
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
+    test.each(['removed', 'hidden'])('skips a campaign %s by user-state sync before DOM scheduling', (change) => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = { ...makeEventCountCampaign(1), re_eligible_condition: { unit: 'd', value: 1 } };
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        expect(scheduleSpy).not.toHaveBeenCalled();
+
+        if (change === 'removed') {
+            UserStateManager.inWebMessageCampaigns = [];
+        } else {
+            UserStateManager.inWebMessageCampaigns = [{ ...campaign }];
+            jest.replaceProperty(UserStateManager, 'userData', {
+                ...UserStateManager.userData,
+                campaign_hidden_until: { [campaign.id]: Math.floor(Date.now() / 1000) + 60 },
+            });
+        }
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        expect(scheduleSpy).not.toHaveBeenCalled();
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
+    test.each([false, true])('keeps only the matched campaign revision after a sync, revised = %s', (revised) => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = makeEventCountCampaign(1);
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        const refreshed = { ...campaign, updated_at: revised ? '2023-05-31T00:00:00.000Z' : campaign.updated_at };
+        UserStateManager.inWebMessageCampaigns = [refreshed];
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        if (revised) {
+            expect(scheduleSpy).not.toHaveBeenCalled();
+        } else {
+            expect(scheduleSpy).toHaveBeenCalledTimes(1);
+            expect(scheduleSpy.mock.calls[0][0]).toBe(refreshed);
+        }
     });
 
     test('should preserve each event count while DOM scheduling is deferred', () => {
@@ -184,32 +277,113 @@ describe('local event count evaluation order', () => {
         expect(scheduleSpy.mock.calls[1][0]).toBe(countTwoCampaign);
     });
 
-    test('should preserve evaluation-before-count behavior for the existing entry point', () => {
-        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+    test.each([false, true])('uses the event-time user properties with class parameters = %s', (withClass) => {
+        class EventParams {
+            readonly tier = 'gold';
+        }
+
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
-        UserStateManager.inWebMessageCampaigns = [makeEventCountCampaign(1)];
+        const campaign: Campaign = {
+            ...makeEventCountCampaign(1),
+            segment_info: {
+                groups: [
+                    {
+                        conditions: [
+                            {
+                                unit: 'user',
+                                attribute: 'tier',
+                                operator: '=',
+                                valueType: 'TEXT',
+                                useEventParamsAsConditionValue: true,
+                                comparison_parameter: 'tier',
+                                value: null,
+                            },
+                        ],
+                        condition_operator: null,
+                    },
+                ],
+                group_operator: null,
+            },
+        };
+        UserStateManager.inWebMessageCampaigns = [campaign];
+        jest.replaceProperty(UserStateManager, 'userData', {
+            ...UserStateManager.userData,
+            user_properties: { tier: 'gold' },
+        });
 
-        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
-
+        const eventParams = withClass ? new EventParams() : { tier: 'gold' };
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', eventParams, null);
+        UserStateManager.updateUserProperties({ tier: 'silver' });
         expect(scheduleSpy).not.toHaveBeenCalled();
-        expect(UserStateManager.eventIntermediateCounts).toEqual([
-            expect.objectContaining({ name: 'test_event', count: 1 }),
-        ]);
+
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        expect(scheduleSpy).toHaveBeenCalledTimes(1);
+        expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
     });
 
-    test('should defer existing entry point evaluation while the document is loading', () => {
-        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+    test('counts the current server event once before evaluating the popup', () => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
         const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
         const campaign = makeEventCountCampaign(1);
         UserStateManager.inWebMessageCampaigns = [campaign];
 
         WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
 
-        expect(scheduleSpy).not.toHaveBeenCalled();
-        window.dispatchEvent(new Event('DOMContentLoaded'));
+        expect(scheduleSpy).toHaveBeenCalledTimes(1);
+        expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
+    test('uses the same KST date for the current event and the count window', () => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+        jest.spyOn(Date, 'now')
+            .mockReturnValueOnce(Date.parse('2023-05-31T14:59:59.999Z'))
+            .mockReturnValue(Date.parse('2023-05-31T15:00:00.000Z'));
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = makeEventCountCampaign(1, 'test_event', 0);
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.updateEventCountsAndMaybeTriggerWebMessages('test_event', {}, null);
+
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            { dt: '2023-05-31', name: 'test_event', count: 1, event_params: {} },
+        ]);
+        expect(scheduleSpy).toHaveBeenCalledTimes(1);
+        expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
+    });
+
+    test('counts zero for a configured event with no matching history rows', () => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const campaign = makeEventCountCampaign(0, 'unseen_event');
+        UserStateManager.inWebMessageCampaigns = [campaign];
+
+        WebMessageManager.updateEventCountsAndMaybeTriggerWebMessages('test_event', {}, null);
 
         expect(scheduleSpy).toHaveBeenCalledTimes(1);
         expect(scheduleSpy.mock.calls[0][0]).toBe(campaign);
+    });
+
+    test('keeps each server event count while DOM scheduling is deferred', () => {
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        const scheduleSpy = jest.spyOn(WebMessageScheduler, 'scheduleInWebMessage').mockImplementation(() => undefined);
+        const countOneCampaign = makeEventCountCampaign(1);
+        const countTwoCampaign = makeEventCountCampaign(2);
+        UserStateManager.inWebMessageCampaigns = [countOneCampaign, countTwoCampaign];
+
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+        WebMessageManager.maybeTriggerWebMessagesAndUpdateEventCounts('test_event', {}, null);
+
+        expect(scheduleSpy).not.toHaveBeenCalled();
+        window.dispatchEvent(new Event('DOMContentLoaded'));
+
+        expect(scheduleSpy).toHaveBeenCalledTimes(2);
+        expect(scheduleSpy.mock.calls[0][0]).toBe(countOneCampaign);
+        expect(scheduleSpy.mock.calls[1][0]).toBe(countTwoCampaign);
     });
 });
 
@@ -234,6 +408,7 @@ describe('getCampaignsToSchedule', () => {
             end: null,
             message: { html_url: '', modal_properties: { template_name: '' } as InWebMessageTemplateProps },
             segment_type: 'condition',
+            segment_info: { groups: [], group_operator: null },
         },
         {
             id: 'test-campaign-2',
@@ -254,6 +429,7 @@ describe('getCampaignsToSchedule', () => {
             end: null,
             message: { html_url: '', modal_properties: { template_name: '' } as InWebMessageTemplateProps },
             segment_type: 'condition',
+            segment_info: { groups: [], group_operator: null },
         },
         {
             id: 'test-campaign-3',
@@ -274,6 +450,7 @@ describe('getCampaignsToSchedule', () => {
             end: null,
             message: { html_url: '', modal_properties: { template_name: '' } as InWebMessageTemplateProps },
             segment_type: 'condition',
+            segment_info: { groups: [], group_operator: null },
         },
         {
             id: 'test-campaign-4',
@@ -294,6 +471,7 @@ describe('getCampaignsToSchedule', () => {
             end: 1685391200,
             message: { html_url: '', modal_properties: { template_name: '' } as InWebMessageTemplateProps },
             segment_type: 'condition',
+            segment_info: { groups: [], group_operator: null },
         },
         {
             id: 'test-campaign-5',
@@ -314,12 +492,19 @@ describe('getCampaignsToSchedule', () => {
             end: null,
             message: { html_url: '', modal_properties: { template_name: '' } as InWebMessageTemplateProps },
             segment_type: 'condition',
+            segment_info: { groups: [], group_operator: null },
         },
     ];
 
     it('Test case 1: Valid event name with matching campaigns', () => {
         const result = WebMessageManager.getCampaignsToSchedule(campaigns, 'event1', {}, null);
         expect(result.map((campaign) => campaign.id).sort()).toEqual(['test-campaign-1']);
+    });
+
+    it('skips a condition campaign when its segment groups are missing', () => {
+        const missingGroups = { ...campaigns[0], segment_info: { group_operator: null } };
+
+        expect(WebMessageManager.getCampaignsToSchedule([missingGroups], 'event1', {}, null)).toEqual([]);
     });
 
     it('Test case 2: Valid event name with no matching campaigns', () => {
@@ -627,7 +812,7 @@ describe('checkCondition', () => {
         expect(result).toBe(false);
     });
 
-    test('should return true when no groups are present', () => {
+    test('matches when the segment has an explicit empty group list', () => {
         const campaign: Campaign = {
             id: 'test-id',
             status: 1,
@@ -1985,7 +2170,7 @@ describe('array does not contain (NOT_INCLUDE) operator', () => {
         expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(false);
     });
 
-    test('should return false for NOT_INCLUDE when user property is null (matches server behavior)', () => {
+    test('matches NOT_INCLUDE when the user property is missing', () => {
         UserStateManager.userData = {
             user_properties: {},
             sdk_type: 'js',
@@ -2023,8 +2208,7 @@ describe('array does not contain (NOT_INCLUDE) operator', () => {
             },
         };
 
-        // Server: Array.isArray(null) && !null.includes(...) → false
-        expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(false);
+        expect(WebMessageManager.isEntityOfSegment(campaign, {}, null)).toBe(true);
     });
 
     test('should return true for NOT_INCLUDE with empty array', () => {

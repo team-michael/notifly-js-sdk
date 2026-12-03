@@ -77,9 +77,10 @@ export class UserStateManager {
     static updateEventCounts(
         eventName: string,
         eventParams: Record<string, any>,
-        segmentationEventParamKeys?: string[] | null
+        segmentationEventParamKeys?: string[] | null,
+        evaluationAt = Date.now()
     ) {
-        const formattedDate = getKSTCalendarDateString();
+        const formattedDate = getKSTCalendarDateString(evaluationAt);
         const keyField = segmentationEventParamKeys ? segmentationEventParamKeys[0] : null;
         const valueField = keyField ? eventParams[keyField] || null : null;
 
