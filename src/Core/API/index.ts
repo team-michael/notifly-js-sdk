@@ -5,12 +5,23 @@ export class NotiflyAPI {
     private static readonly MAX_RETRY_COUNT = 3;
 
     static async call(url: string, method: 'GET' | 'POST', body?: any, redirect?: RequestRedirect) {
+        return await this._call(url, method, body, redirect);
+    }
+
+    private static async _call(
+        url: string,
+        method: 'GET' | 'POST',
+        body?: any,
+        redirect?: RequestRedirect,
+        retryCount = 0
+    ): Promise<any> {
         const request: RequestInit = {
             method,
             headers: {
                 'Content-Type': 'application/json',
                 'X-Notifly-SDK-Version': `notifly/js/${SdkStateManager.getSdkVersion()}`,
             },
+            keepalive: retryCount === 0,
         };
         if (body) {
             request.body = JSON.stringify(body);
@@ -19,23 +30,21 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        for (let attempt = 0; ; attempt++) {
-            const keepalive = attempt === 0;
-            let response: Response;
-            try {
-                response = await fetch(url, { ...request, keepalive });
-            } catch (error) {
-                if (method !== 'POST' || !keepalive || !(error instanceof TypeError)) {
-                    throw error;
-                }
-                // Browsers reject keepalive uploads when the shared payload budget is exhausted.
-                continue;
+        let response: Response;
+        try {
+            response = await fetch(url, request);
+        } catch (error) {
+            if (method === 'POST' && request.keepalive && error instanceof TypeError) {
+                return await this._call(url, method, body, redirect, retryCount + 1);
             }
-
-            if (response.ok) {
-                return await response.json();
-            }
-            if (attempt >= this.MAX_RETRY_COUNT) {
+            throw error;
+        }
+        if (response.ok) {
+            return await response.json();
+        } else {
+            if (retryCount < this.MAX_RETRY_COUNT) {
+                return await this._call(url, method, body, redirect, retryCount + 1);
+            } else {
                 throw new Error(response.statusText);
             }
         }
