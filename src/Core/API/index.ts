@@ -21,7 +21,7 @@ export class NotiflyAPI {
                 'Content-Type': 'application/json',
                 'X-Notifly-SDK-Version': `notifly/js/${SdkStateManager.getSdkVersion()}`,
             },
-            keepalive: true,
+            keepalive: retryCount === 0,
         };
         if (body) {
             request.body = JSON.stringify(body);
@@ -30,7 +30,15 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        const response = await fetch(url, request);
+        let response: Response;
+        try {
+            response = await fetch(url, request);
+        } catch (error) {
+            if (method === 'POST' && request.keepalive && error instanceof TypeError) {
+                return await this._call(url, method, body, redirect, retryCount + 1);
+            }
+            throw error;
+        }
         if (response.ok) {
             return await response.json();
         } else {
