@@ -38,17 +38,17 @@ describe('NotiflyAPI event upload', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    test('disables keepalive on the first HTTP retry', async () => {
+        fetchMock.mockResolvedValueOnce({ ok: false, statusText: 'Unavailable' });
+        await expect(upload()).resolves.toEqual({});
+        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([true, false]);
+    });
+
     test('keeps the HTTP retry limit after switching to a regular request', async () => {
         fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
         fetchMock.mockResolvedValue({ ok: false, statusText: 'Unavailable' });
         await expect(upload()).rejects.toThrow('Unavailable');
-        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([
-            true,
-            false,
-            false,
-            false,
-            false,
-        ]);
+        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([true, false, false, false]);
     });
 
     test('does not resend an upload when reading the response fails', async () => {
