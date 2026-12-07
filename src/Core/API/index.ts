@@ -13,7 +13,8 @@ export class NotiflyAPI {
         method: 'GET' | 'POST',
         body?: any,
         redirect?: RequestRedirect,
-        retryCount = 0
+        retryCount = 0,
+        keepalive = true
     ): Promise<any> {
         const request: RequestInit = {
             method,
@@ -21,7 +22,7 @@ export class NotiflyAPI {
                 'Content-Type': 'application/json',
                 'X-Notifly-SDK-Version': `notifly/js/${SdkStateManager.getSdkVersion()}`,
             },
-            keepalive: true,
+            keepalive,
         };
         if (body) {
             request.body = JSON.stringify(body);
@@ -30,14 +31,26 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        const response = await fetch(url, request);
-        if (response.ok) {
+        let response: Response | undefined;
+        try {
+            response = await fetch(url, request);
+        } catch (error) {
+            // Keepalive quota failures surface as TypeError, without a distinct error code.
+            const mayHaveExceededKeepaliveQuota =
+                method === 'POST' && keepalive && error instanceof TypeError && navigator.onLine !== false;
+            if (!mayHaveExceededKeepaliveQuota || retryCount >= this.MAX_RETRY_COUNT) {
+                throw error;
+            }
+            keepalive = false;
+        }
+
+        if (response?.ok) {
             return await response.json();
         } else {
             if (retryCount < this.MAX_RETRY_COUNT) {
-                return await this._call(url, method, body, redirect, retryCount + 1);
+                return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
             } else {
-                throw new Error(response.statusText);
+                throw new Error(response?.statusText);
             }
         }
     }
