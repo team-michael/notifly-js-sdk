@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.24.1]
+
+### Fixed
+
+-   Retry event uploads without keepalive when a fetch failure may be caused by the browser’s keepalive payload limit.
+
 ## [2.24.0]
 
 ### Changed
