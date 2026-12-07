@@ -37,9 +37,9 @@ export class NotiflyAPI {
             response = await fetch(url, request);
         } catch (error) {
             // Keepalive quota failures surface as TypeError, without a distinct error code.
-            const canRetryWithoutKeepalive =
+            const mayHaveExceededKeepaliveQuota =
                 method === 'POST' && keepalive && error instanceof TypeError && navigator.onLine !== false;
-            if (!canRetryWithoutKeepalive || retriesExhausted) {
+            if (!mayHaveExceededKeepaliveQuota || retriesExhausted) {
                 throw error;
             }
             keepalive = false;
