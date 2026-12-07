@@ -31,27 +31,26 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        let response: Response;
+        const retriesExhausted = retryCount >= this.MAX_RETRY_COUNT;
+        let response: Response | undefined;
         try {
             response = await fetch(url, request);
         } catch (error) {
             // Keepalive quota failures surface as TypeError, without a distinct error code.
             const canRetryWithoutKeepalive =
                 method === 'POST' && keepalive && error instanceof TypeError && navigator.onLine !== false;
-            if (canRetryWithoutKeepalive && retryCount < this.MAX_RETRY_COUNT) {
-                return await this._call(url, method, body, redirect, retryCount + 1, false);
+            if (!canRetryWithoutKeepalive || retriesExhausted) {
+                throw error;
             }
-            throw error;
+            keepalive = false;
         }
 
-        if (response.ok) {
+        if (response?.ok) {
             return await response.json();
-        } else {
-            if (retryCount < this.MAX_RETRY_COUNT) {
-                return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
-            } else {
-                throw new Error(response.statusText);
-            }
         }
+        if (response && retriesExhausted) {
+            throw new Error(response.statusText);
+        }
+        return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
     }
 }
