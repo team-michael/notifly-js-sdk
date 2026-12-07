@@ -38,10 +38,35 @@ describe('NotiflyAPI event upload', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    test('disables keepalive on the first HTTP retry', async () => {
+    test('preserves keepalive on HTTP retries', async () => {
         fetchMock.mockResolvedValueOnce({ ok: false, statusText: 'Unavailable' });
         await expect(upload()).resolves.toEqual({});
-        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([true, false]);
+        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([true, true]);
+    });
+
+    test('propagates offline failures without disabling keepalive', async () => {
+        const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        try {
+            const error = new TypeError('Failed to fetch');
+            fetchMock.mockRejectedValue(error);
+            await expect(upload()).rejects.toBe(error);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(fetchMock.mock.calls[0][1].keepalive).toBe(true);
+        } finally {
+            online.mockRestore();
+        }
+    });
+
+    test('does not retry a network failure after exhausting the HTTP retry budget', async () => {
+        const unavailable = { ok: false, statusText: 'Unavailable' };
+        const error = new TypeError('Failed to fetch');
+        fetchMock
+            .mockResolvedValueOnce(unavailable)
+            .mockResolvedValueOnce(unavailable)
+            .mockResolvedValueOnce(unavailable);
+        fetchMock.mockRejectedValueOnce(error);
+        await expect(upload()).rejects.toBe(error);
+        expect(fetchMock.mock.calls.map(([, request]) => request.keepalive)).toEqual([true, true, true, true]);
     });
 
     test('keeps the HTTP retry limit after switching to a regular request', async () => {
