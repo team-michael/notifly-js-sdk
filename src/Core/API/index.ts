@@ -31,7 +31,6 @@ export class NotiflyAPI {
             request.redirect = redirect;
         }
 
-        const retriesExhausted = retryCount >= this.MAX_RETRY_COUNT;
         let response: Response | undefined;
         try {
             response = await fetch(url, request);
@@ -39,7 +38,7 @@ export class NotiflyAPI {
             // Keepalive quota failures surface as TypeError, without a distinct error code.
             const mayHaveExceededKeepaliveQuota =
                 method === 'POST' && keepalive && error instanceof TypeError && navigator.onLine !== false;
-            if (!mayHaveExceededKeepaliveQuota || retriesExhausted) {
+            if (!mayHaveExceededKeepaliveQuota || retryCount >= this.MAX_RETRY_COUNT) {
                 throw error;
             }
             keepalive = false;
@@ -48,7 +47,7 @@ export class NotiflyAPI {
         if (response?.ok) {
             return await response.json();
         }
-        if (response && retriesExhausted) {
+        if (response && retryCount >= this.MAX_RETRY_COUNT) {
             throw new Error(response.statusText);
         }
         return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
