@@ -44,14 +44,14 @@ export class NotiflyAPI {
             keepalive = false;
         }
 
-        if (response) {
-            if (response.ok) {
-                return await response.json();
-            }
-            if (retryCount >= this.MAX_RETRY_COUNT) {
-                throw new Error(response.statusText);
+        if (response?.ok) {
+            return await response.json();
+        } else {
+            if (retryCount < this.MAX_RETRY_COUNT) {
+                return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
+            } else {
+                throw new Error(response?.statusText);
             }
         }
-        return await this._call(url, method, body, redirect, retryCount + 1, keepalive);
     }
 }
