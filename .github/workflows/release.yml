@@ -102,7 +102,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ap-northeast-2
-          role-to-assume: arn:aws:iam::702197142747:role/notifly-js-sdk-release-role
+          role-to-assume: arn:aws:iam::702197142747:role/notifly-org-workflows-role
           output-credentials: true
           output-env-credentials: false
 
