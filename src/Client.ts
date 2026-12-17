@@ -95,6 +95,25 @@ export async function initialize(options: NotiflyInitializeOptions): Promise<boo
 }
 
 /**
+ * Controls custom event uploads immediately, even before initialize.
+ * Defaults to true on each page load. The setting stays in memory across user changes.
+ * Each event uses the setting at the time of the call. Re-enabling never uploads skipped
+ * events, and disabling leaves earlier uploads and their retries alone.
+ *
+ * Local counts, popup evaluation and internal SDK events continue. Skipped events do not
+ * contribute to server-side segments, journeys or conversions. Server-rendered popups
+ * may still send the triggering event name and parameters for personalization.
+ *
+ * @example
+ * notifly.setEventLoggingEnabled(false);
+ * await notifly.trackEvent('content_viewed', { category: 'english' });
+ * notifly.setEventLoggingEnabled(true);
+ */
+export function setEventLoggingEnabled(enabled: boolean): void {
+    SdkStateManager.eventLoggingEnabled = enabled;
+}
+
+/**
  * @summary Tracks an event with the given name and parameters.
  *
  * @async
@@ -117,6 +136,7 @@ export async function trackEvent(
                 eventName,
                 eventParams,
                 segmentationEventParamKeys,
+                shouldUpload: SdkStateManager.eventLoggingEnabled,
             })
         );
     } catch (error) {

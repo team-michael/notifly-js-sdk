@@ -31,9 +31,11 @@ export class EventLogger {
         eventName: string,
         eventParams: Record<string, any>,
         segmentationEventParamKeys: string[] | null = null,
-        isInternalEvent = false
+        isInternalEvent = false,
+        eventLoggingEnabled = SdkStateManager.eventLoggingEnabled
     ): Promise<void> {
-        await this._logEvent(eventName, eventParams, segmentationEventParamKeys, isInternalEvent);
+        const shouldUpload = isInternalEvent || eventLoggingEnabled;
+        await this._logEvent(eventName, eventParams, segmentationEventParamKeys, isInternalEvent, shouldUpload);
     }
 
     static async sessionStart(): Promise<void> {
@@ -50,8 +52,9 @@ export class EventLogger {
     private static async _logEvent(
         eventName: string,
         eventParams: Record<string, any>,
-        segmentationEventParamKeys: string[] | null = null,
-        isInternalEvent = false
+        segmentationEventParamKeys: string[] | null,
+        isInternalEvent: boolean,
+        shouldUpload: boolean
     ): Promise<void> {
         try {
             const [projectId, notiflyDeviceId, externalUserId] = await NotiflyStore.getItems([
@@ -95,19 +98,21 @@ export class EventLogger {
 
             this._assertEventValidity(data);
 
-            await NotiflyAPI.call(
-                NOTIFLY_LOG_EVENT_URL,
-                'POST',
-                {
-                    'records': [
-                        {
-                            'data': JSON.stringify(data),
-                            'partitionKey': notiflyUserId,
-                        },
-                    ],
-                },
-                'follow'
-            );
+            if (shouldUpload) {
+                await NotiflyAPI.call(
+                    NOTIFLY_LOG_EVENT_URL,
+                    'POST',
+                    {
+                        'records': [
+                            {
+                                'data': JSON.stringify(data),
+                                'partitionKey': notiflyUserId,
+                            },
+                        ],
+                    },
+                    'follow'
+                );
+            }
 
             WebMessageManager.updateEventCountsAndMaybeTriggerWebMessages(
                 isInternalEvent ? `notifly__${eventName}` : eventName,

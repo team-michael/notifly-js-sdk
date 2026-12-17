@@ -24,6 +24,7 @@ export interface SdkStateObserver {
 export class SdkStateManager {
     private static _state: SdkState = SdkState.NOT_INITIALIZED;
     private static _observers: SdkStateObserver[] = [];
+    static eventLoggingEnabled = true;
     static type: SdkType = SdkType.JS;
     static version: string = SDK_VERSION;
     static source: 'cafe24' | null = null;

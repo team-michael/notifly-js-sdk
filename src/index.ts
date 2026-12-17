@@ -1,6 +1,7 @@
 import {
     initialize,
     trackEvent,
+    setEventLoggingEnabled,
     setUserId,
     removeUserId,
     setUserProperties,
@@ -20,6 +21,7 @@ import {
 const notifly = {
     initialize,
     trackEvent,
+    setEventLoggingEnabled,
     setUserId,
     removeUserId,
     setUserProperties,
