@@ -1,5 +1,7 @@
 import { tech } from 'notifly-core-sdk';
 import { dispose, getIframe } from 'notifly-web-message-renderer';
+import notifly from '../../src';
+import { NotiflyAPI } from '../../src/Core/API';
 import { Campaign, CampaignStatus } from '../../src/Core/Interfaces/Campaign';
 import { NotiflyStore, NotiflyStorageKeys } from '../../src/Core/Storage';
 import { SdkState, SdkStateManager } from '../../src/Core/SdkState';
@@ -164,6 +166,77 @@ test('waits for KMP and forwards the trigger event and identity before showing i
         null,
         true
     );
+});
+
+test('allows a disabled event to cancel a delayed popup without uploading either event', async () => {
+    log.mockRestore();
+    const upload = jest.spyOn(NotiflyAPI, 'call').mockResolvedValue({});
+    const delayed = campaign('ssr', 60);
+    delayed.triggering_conditions = [[{ type: 'event_name', operator: '=', operand: 'content_viewed' }]];
+    delayed.cancellation_conditions = [[{ type: 'event_name', operator: '=', operand: 'cancel_event' }]];
+    UserStateManager.inWebMessageCampaigns = [delayed];
+    notifly.setEventLoggingEnabled(false);
+    try {
+        await notifly.trackEvent('content_viewed', { category: 'english' });
+        expect(WebMessageScheduler.getScheduledCampaignIds()).toEqual([delayed.id]);
+        await notifly.trackEvent('cancel_event');
+        expect(WebMessageScheduler.getScheduledCampaignIds()).toEqual([]);
+        await jest.advanceTimersByTimeAsync(60000);
+        expect(requests).toHaveLength(0);
+        expect(visibleFrame()).toBeNull();
+        expect(upload).not.toHaveBeenCalled();
+    } finally {
+        notifly.setEventLoggingEnabled(true);
+    }
+});
+
+test('keeps SSR, impressions and clicks while suppressing custom events from the page and iframe', async () => {
+    log.mockRestore();
+    const upload = jest.spyOn(NotiflyAPI, 'call').mockResolvedValue({});
+    SdkStateManager.setAllowUserSuppliedLogEvent(true);
+    notifly.setEventLoggingEnabled(false);
+    try {
+        const value = campaign();
+        value.triggering_conditions = [[{ type: 'event_name', operator: '=', operand: 'content_viewed' }]];
+        value.triggering_event_filters = [[{ key: 'category', operator: '=', value: 'english', value_type: 'TEXT' }]];
+        UserStateManager.inWebMessageCampaigns = [value];
+        await notifly.trackEvent('content_viewed', { category: 'math' }, ['category']);
+        await flush();
+        expect(requests).toHaveLength(0);
+        await notifly.trackEvent('content_viewed', { category: 'english' }, ['category']);
+        await flush();
+        expect(requests).toHaveLength(1);
+        expect(requests[0].input.eventName).toBe('content_viewed');
+        expect(requests[0].input.eventParams?.asJsReadonlyMapView().get('category')).toBe('english');
+        expect(UserStateManager.eventIntermediateCounts).toMatchObject([
+            { name: 'content_viewed', event_params: { category: 'math' }, count: 1 },
+            { name: 'content_viewed', event_params: { category: 'english' }, count: 1 },
+        ]);
+
+        complete();
+        await flush();
+        loaded();
+        await flush();
+        const source = getIframe().contentWindow;
+        window.dispatchEvent(new MessageEvent('message', { source, data: { type: 'custom_action', item: 'book' } }));
+        window.dispatchEvent(new MessageEvent('message', { source, data: { type: 'main_button', buttonName: 'buy' } }));
+        await flush();
+        expect(UserStateManager.eventIntermediateCounts).toContainEqual(
+            expect.objectContaining({ name: 'custom_action', count: 1 })
+        );
+        notifly.setEventLoggingEnabled(true);
+        await notifly.trackEvent('purchase');
+        const records = upload.mock.calls.map(([, , body]) => JSON.parse(body.records[0].data));
+        expect(records).toMatchObject([
+            { name: 'in_web_message_show', is_internal_event: true, event_params: { campaign_id: value.id } },
+            { name: 'main_button_click', is_internal_event: true, event_params: { button_name: 'buy' } },
+            { name: 'purchase', is_internal_event: false },
+        ]);
+        expect(JSON.stringify(records)).not.toMatch(/content_viewed|category|custom_action|book/);
+    } finally {
+        SdkStateManager.setAllowUserSuppliedLogEvent(false);
+        notifly.setEventLoggingEnabled(true);
+    }
 });
 
 test.each(['failed', 'skipped', 'cancelled'])(

@@ -79,8 +79,8 @@ export class TrackEventCommand implements CommandBase<void> {
     }
 
     execute(): Promise<void> {
-        const { eventName, eventParams, segmentationEventParamKeys } = this._params;
-        return EventLogger.logEvent.call(EventLogger, eventName, eventParams, segmentationEventParamKeys);
+        const { eventName, eventParams, segmentationEventParamKeys, shouldUpload } = this._params;
+        return EventLogger.logEvent(eventName, eventParams, segmentationEventParamKeys, false, shouldUpload);
     }
 }
 

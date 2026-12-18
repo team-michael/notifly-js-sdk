@@ -18,4 +18,5 @@ export interface TrackEventCommandParams {
     eventName: string;
     eventParams: Record<string, any>;
     segmentationEventParamKeys: string[] | null;
+    shouldUpload: boolean;
 }

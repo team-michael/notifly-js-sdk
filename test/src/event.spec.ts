@@ -1,6 +1,7 @@
 import { InWebMessageTemplateProps } from 'notifly-web-message-renderer';
 import type { Campaign } from '../../src/Core/Interfaces/Campaign';
 
+import notifly from '../../src';
 import { NotiflyAPI } from '../../src/Core/API';
 import { EventLogger } from '../../src/Core/Event';
 import { NotiflyStore } from '../../src/Core/Storage';
@@ -80,6 +81,20 @@ describe('EventLogger web-message evaluation order', () => {
     test('includes a successfully uploaded local event in immediate segment evaluation', async () => {
         await EventLogger.logEvent('test_event', {}, null, false);
 
+        expect(scheduleSpy).toHaveBeenCalledTimes(1);
+        expect(scheduleSpy.mock.calls[0][0]).toBe(eventCountCampaign);
+        expect(UserStateManager.eventIntermediateCounts).toEqual([
+            expect.objectContaining({ name: 'test_event', count: 1 }),
+        ]);
+    });
+
+    test('keeps popup evaluation when upload is disabled', async () => {
+        notifly.setEventLoggingEnabled(false);
+        const pending = EventLogger.logEvent('test_event', {}, null, false);
+        notifly.setEventLoggingEnabled(true);
+        await pending;
+
+        expect(NotiflyAPI.call).not.toHaveBeenCalled();
         expect(scheduleSpy).toHaveBeenCalledTimes(1);
         expect(scheduleSpy.mock.calls[0][0]).toBe(eventCountCampaign);
         expect(UserStateManager.eventIntermediateCounts).toEqual([

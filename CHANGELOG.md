@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.25.0]
+
+### Added
+
+-   Add `notifly.setEventLoggingEnabled(false)` to skip custom event uploads while keeping local counts, popup evaluation and internal SDK events active. The setting defaults to `true` on page load and stays in memory across user changes. Re-enabling affects new calls only. Skipped events do not contribute to server-side segments, journeys or conversions. Server-rendered popups may still send the triggering event name and parameters for personalization.
+
 ## [2.24.1]
 
 ### Fixed
